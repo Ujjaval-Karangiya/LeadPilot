@@ -30,8 +30,10 @@ CREATE TRIGGER on_auth_user_created
   FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
 
 -- Allow authenticated users to insert into their own team's tables cleanly
-CREATE POLICY IF NOT EXISTS "teams_insert_own" ON teams
+DROP POLICY IF EXISTS "teams_insert_own" ON teams;
+CREATE POLICY "teams_insert_own" ON teams
   FOR INSERT WITH CHECK (created_by = auth.uid());
 
-CREATE POLICY IF NOT EXISTS "team_members_insert_own" ON team_members
+DROP POLICY IF EXISTS "team_members_insert_own" ON team_members;
+CREATE POLICY "team_members_insert_own" ON team_members
   FOR INSERT WITH CHECK (user_id = auth.uid());
