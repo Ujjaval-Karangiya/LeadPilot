@@ -40,8 +40,6 @@ import { evaluateLeadQualification } from '../utils/qualificationEngine';
 import { createFollowUpSequenceForLead, refreshFollowUpStatuses } from '../utils/followupEngine';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 
-const STORAGE_KEY = 'leadpilot_ai_state_v1';
-
 interface PersistedState {
   user: UserProfile;
   campaigns: Campaign[];
@@ -58,26 +56,71 @@ interface PersistedState {
   activeCampaignId: string;
 }
 
-function loadInitialState(): PersistedState {
+const STORAGE_KEY_PREFIX = 'leadpilot_ai_state_v1';
+
+function getStorageKey(userId: string | null) {
+  return `${STORAGE_KEY_PREFIX}_${userId || 'demo'}`;
+}
+
+function createEmptyUserWorkspace(userId: string, email: string, fullName?: string): PersistedState {
+  const displayName = fullName || email.split('@')[0] || 'BDE User';
+  const starterCampaign: Campaign = {
+    ...INITIAL_CAMPAIGNS[0],
+    id: `cmp_${userId.slice(0, 8)}_1`,
+    assignedUsers: [displayName],
+  };
+  return {
+    user: {
+      ...INITIAL_USER,
+      id: userId,
+      fullName: displayName,
+      email,
+      teamName: `${displayName}'s Workspace`,
+    },
+    campaigns: [starterCampaign],
+    leads: [],
+    qualifications: [],
+    messages: [],
+    sequences: [],
+    followUps: [],
+    knowledgeDocs: INITIAL_KNOWLEDGE,
+    unknownQuestions: [],
+    activities: [],
+    exportLogs: [],
+    notifications: [],
+    activeCampaignId: starterCampaign.id,
+  };
+}
+
+function loadStateForUser(userId: string | null, email?: string | null, fullName?: string): PersistedState {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(getStorageKey(userId));
     if (raw) {
       const parsed = JSON.parse(raw) as PersistedState;
       if (parsed && Array.isArray(parsed.leads) && Array.isArray(parsed.campaigns)) {
-        return parsed;
+        const starredSet = new Set(parsed.leads.filter((l) => l.starred).map((l) => l.id));
+        const refreshed = refreshFollowUpStatuses(parsed.sequences, parsed.followUps, starredSet);
+        return { ...parsed, sequences: refreshed.sequences, followUps: refreshed.followUps };
       }
     }
   } catch {
-    // fallback to seed
+    // fallback
   }
+
+  if (userId && email) {
+    return createEmptyUserWorkspace(userId, email, fullName);
+  }
+
+  const starredSet = new Set(INITIAL_LEADS.filter((l) => l.starred).map((l) => l.id));
+  const refreshed = refreshFollowUpStatuses(INITIAL_SEQUENCES, INITIAL_FOLLOWUPS, starredSet);
   return {
     user: INITIAL_USER,
     campaigns: INITIAL_CAMPAIGNS,
     leads: INITIAL_LEADS,
     qualifications: INITIAL_QUALIFICATIONS,
     messages: INITIAL_MESSAGES,
-    sequences: INITIAL_SEQUENCES,
-    followUps: INITIAL_FOLLOWUPS,
+    sequences: refreshed.sequences,
+    followUps: refreshed.followUps,
     knowledgeDocs: INITIAL_KNOWLEDGE,
     unknownQuestions: INITIAL_UNKNOWN_QUESTIONS,
     activities: INITIAL_ACTIVITIES,
@@ -96,6 +139,8 @@ export interface LeadPilotContextValue extends PersistedState {
   toasts: ToastItem[];
   supabaseConnected: boolean;
   authEmail: string | null;
+  authUserId: string | null;
+  authLoading: boolean;
   setCurrentPage: (page: NavPage, leadId?: string | null) => void;
   setGlobalSearch: (q: string) => void;
   setActiveCampaignId: (id: string) => void;
@@ -155,18 +200,21 @@ export interface LeadPilotContextValue extends PersistedState {
   updateUserProfile: (patch: Partial<UserProfile>) => void;
   resetDemoData: () => void;
   signInWithEmail: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  signUpWithEmail: (
+    email: string,
+    password: string,
+    fullName: string
+  ) => Promise<{ ok: boolean; error?: string; needsEmailConfirm?: boolean }>;
   signOut: () => Promise<void>;
 }
 
 const LeadPilotContext = createContext<LeadPilotContextValue | null>(null);
 
 export const LeadPilotProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [state, setState] = useState<PersistedState>(() => {
-    const initial = loadInitialState();
-    const starredSet = new Set(initial.leads.filter((l) => l.starred).map((l) => l.id));
-    const refreshed = refreshFollowUpStatuses(initial.sequences, initial.followUps, starredSet);
-    return { ...initial, sequences: refreshed.sequences, followUps: refreshed.followUps };
-  });
+  const [authUserId, setAuthUserId] = useState<string | null>(null);
+  const [authEmail, setAuthEmail] = useState<string | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(Boolean(supabase));
+  const [state, setState] = useState<PersistedState>(() => loadStateForUser(null));
 
   const [currentPage, setPage] = useState<NavPage>('dashboard');
   const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
@@ -176,15 +224,15 @@ export const LeadPilotProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   );
   const [isQuickAddOpen, setQuickAddOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const [authEmail, setAuthEmail] = useState<string | null>(null);
 
   useEffect(() => {
+    if (authLoading) return;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      localStorage.setItem(getStorageKey(authUserId), JSON.stringify(state));
     } catch {
       // ignore storage quota errors
     }
-  }, [state]);
+  }, [state, authUserId, authLoading]);
 
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -198,12 +246,29 @@ export const LeadPilotProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, []);
 
   useEffect(() => {
-    if (!supabase) return;
+    if (!supabase) {
+      setAuthLoading(false);
+      return;
+    }
+
+    const applySession = (session: { user: { id: string; email?: string; user_metadata?: Record<string, string> } } | null) => {
+      const uid = session?.user?.id ?? null;
+      const email = session?.user?.email ?? null;
+      const metaName = session?.user?.user_metadata?.full_name;
+      setAuthUserId(uid);
+      setAuthEmail(email);
+      setState(loadStateForUser(uid, email, metaName));
+      setPage('dashboard');
+      setSelectedLeadId(null);
+      setAuthLoading(false);
+    };
+
     supabase.auth.getSession().then(({ data }) => {
-      setAuthEmail(data.session?.user?.email ?? null);
+      applySession(data.session as never);
     });
+
     const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
-      setAuthEmail(session?.user?.email ?? null);
+      applySession(session as never);
     });
     return () => listener.subscription.unsubscribe();
   }, []);
@@ -869,23 +934,9 @@ export const LeadPilotProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   };
 
   const resetDemoData = () => {
-    localStorage.removeItem(STORAGE_KEY);
-    setState({
-      user: INITIAL_USER,
-      campaigns: INITIAL_CAMPAIGNS,
-      leads: INITIAL_LEADS,
-      qualifications: INITIAL_QUALIFICATIONS,
-      messages: INITIAL_MESSAGES,
-      sequences: INITIAL_SEQUENCES,
-      followUps: INITIAL_FOLLOWUPS,
-      knowledgeDocs: INITIAL_KNOWLEDGE,
-      unknownQuestions: INITIAL_UNKNOWN_QUESTIONS,
-      activities: INITIAL_ACTIVITIES,
-      exportLogs: [],
-      notifications: INITIAL_NOTIFICATIONS,
-      activeCampaignId: INITIAL_CAMPAIGNS[0]?.id || '',
-    });
-    addToast({ title: 'Demo data reset to defaults', type: 'info' });
+    localStorage.removeItem(getStorageKey(authUserId));
+    setState(loadStateForUser(authUserId, authEmail, state.user.fullName));
+    addToast({ title: 'Workspace reset', type: 'info' });
   };
 
   const signInWithEmail = async (email: string, password: string) => {
@@ -895,9 +946,23 @@ export const LeadPilotProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     return { ok: true };
   };
 
+  const signUpWithEmail = async (email: string, password: string, fullName: string) => {
+    if (!supabase) return { ok: false, error: 'Supabase is not configured in .env.' };
+    const { data, error } = await supabase.auth.signUp({
+      email,
+      password,
+      options: { data: { full_name: fullName } },
+    });
+    if (error) return { ok: false, error: error.message };
+    const needsEmailConfirm = Boolean(data.user && !data.session);
+    return { ok: true, needsEmailConfirm };
+  };
+
   const signOut = async () => {
     if (supabase) await supabase.auth.signOut();
+    setAuthUserId(null);
     setAuthEmail(null);
+    setState(loadStateForUser(null));
   };
 
   return (
@@ -912,6 +977,8 @@ export const LeadPilotProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         toasts,
         supabaseConnected: isSupabaseConfigured,
         authEmail,
+        authUserId,
+        authLoading,
         setCurrentPage,
         setGlobalSearch,
         setActiveCampaignId: (id) => setState((p) => ({ ...p, activeCampaignId: id })),
@@ -946,6 +1013,7 @@ export const LeadPilotProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         updateUserProfile,
         resetDemoData,
         signInWithEmail,
+        signUpWithEmail,
         signOut,
       }}
     >

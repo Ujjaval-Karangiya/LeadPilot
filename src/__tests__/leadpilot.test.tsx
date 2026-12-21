@@ -114,9 +114,16 @@ describe('LeadPilot AI Core Logic', () => {
 });
 
 describe('LeadPilot AI UI & Navigation', () => {
-  it('renders the Dashboard and navigates between main workspace pages', () => {
+  it('renders the Dashboard (or Sign In -> Demo preview) and navigates between main workspace pages', async () => {
     render(<App />);
-    expect(screen.getByText('BDE Productivity Dashboard')).toBeInTheDocument();
+    const demoBtn = await screen
+      .findByRole('button', { name: /Preview Demo Mode without signing in/i })
+      .catch(() => null);
+    if (demoBtn) {
+      fireEvent.click(demoBtn);
+    }
+
+    expect(await screen.findByText('BDE Productivity Dashboard')).toBeInTheDocument();
     expect(screen.getByText('Total Leads')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Leads' }));

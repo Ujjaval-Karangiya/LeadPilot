@@ -210,7 +210,7 @@ export const DashboardPage: React.FC = () => {
       </div>
 
       {/* Quick Actions */}
-      <Card padding="sm" className="bg-slate-900 text-white border-slate-800">
+      <div className="rounded-xl border border-slate-800 bg-slate-900 text-white p-4 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <p className="text-sm font-semibold">Daily Sales Navigator Companion Workflow</p>
@@ -239,7 +239,7 @@ export const DashboardPage: React.FC = () => {
             </Button>
           </div>
         </div>
-      </Card>
+      </div>
 
       {/* Charts Row */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">

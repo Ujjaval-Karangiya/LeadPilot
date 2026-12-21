@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { LeadPilotProvider, useLeadPilot } from './store/useLeadPilotStore';
 import { AppShell } from './components/layout/AppShell';
 import { ToastContainer } from './components/ui/Feedback';
 import { LeadFormModal } from './components/leads/LeadFormModal';
+import { SignInPage } from './pages/SignInPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { LeadsPage } from './pages/LeadsPage';
 import { LeadDetailsPage } from './pages/LeadDetailsPage';
@@ -16,7 +17,29 @@ import { CsvCenterPage } from './pages/CsvCenterPage';
 import { SettingsPage } from './pages/SettingsPage';
 
 const PageRouter: React.FC = () => {
-  const { currentPage, isQuickAddOpen, setQuickAddOpen, toasts, dismissToast } = useLeadPilot();
+  const {
+    currentPage,
+    isQuickAddOpen,
+    setQuickAddOpen,
+    toasts,
+    dismissToast,
+    supabaseConnected,
+    authEmail,
+    authLoading,
+  } = useLeadPilot();
+  const [demoBypass, setDemoBypass] = useState(false);
+
+  if (authLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 text-xs text-slate-500">
+        Loading workspace...
+      </div>
+    );
+  }
+
+  if (supabaseConnected && !authEmail && !demoBypass) {
+    return <SignInPage onContinueDemo={() => setDemoBypass(true)} />;
+  }
 
   const renderPage = () => {
     switch (currentPage) {

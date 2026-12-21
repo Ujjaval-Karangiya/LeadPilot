@@ -18,6 +18,7 @@ import {
   WifiOff,
   ChevronRight,
   ShieldCheck,
+  LogOut,
 } from 'lucide-react';
 import type { NavPage } from '../../types/domain';
 import { useLeadPilot } from '../../store/useLeadPilotStore';
@@ -72,6 +73,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     user,
     isOnline,
     supabaseConnected,
+    authEmail,
+    signOut,
     setQuickAddOpen,
     followUps,
     unknownQuestions,
@@ -150,18 +153,29 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               {supabaseConnected ? 'Cloud sync active' : 'Fictional sample data only'}
             </p>
           </div>
-          <div className="flex items-center gap-2.5 px-2 py-1.5">
-            <div className="w-8 h-8 rounded-full bg-slate-700 text-slate-200 flex items-center justify-center text-xs font-semibold shrink-0">
-              {user.fullName
-                .split(' ')
-                .slice(0, 2)
-                .map((n) => n[0])
-                .join('')}
+          <div className="flex items-center justify-between gap-2 px-2 py-1.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-full bg-slate-700 text-slate-200 flex items-center justify-center text-xs font-semibold shrink-0">
+                {user.fullName
+                  .split(' ')
+                  .slice(0, 2)
+                  .map((n) => n[0])
+                  .join('')}
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-white truncate">{user.fullName}</p>
+                <p className="text-[11px] text-slate-400 truncate">{authEmail || user.role}</p>
+              </div>
             </div>
-            <div className="min-w-0">
-              <p className="text-xs font-medium text-white truncate">{user.fullName}</p>
-              <p className="text-[11px] text-slate-400 truncate">{user.role}</p>
-            </div>
+            {authEmail && (
+              <button
+                onClick={() => signOut()}
+                title="Sign out"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer shrink-0"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </div>
       </aside>
